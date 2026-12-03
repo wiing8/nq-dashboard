@@ -1,0 +1,72 @@
+DATA 1,850,335 1m bars 2020-08-31 20:00:00 -> 2025-11-21 16:59:00, OHLC-invalid rows 0
+RTH bars: all 518,160; last 12 months 98,476 (2024-11-21 -> 2025-11-21)
+Points shown at today's price 27,500 (distances scaled by % of price)
+
+A) STOP SURVIVAL, random entry, 20-pt target, LAST 12M (theory = stop/(stop+target) for pure random walk)
+ target  stop  p_target  p_stop  unresolved  theory_p  p_target_resolved  noise_penalty
+     20     3     0.130   0.870       0.000     0.130              0.130         -0.000
+     20     4     0.162   0.837       0.000     0.167              0.162         -0.004
+     20     5     0.193   0.807       0.000     0.200              0.193         -0.007
+     20     6     0.223   0.777       0.000     0.231              0.223         -0.008
+     20     8     0.277   0.723       0.000     0.286              0.277         -0.009
+     20    10     0.325   0.675       0.001     0.333              0.325         -0.008
+     20    12     0.367   0.633       0.001     0.375              0.367         -0.008
+     20    15     0.422   0.577       0.001     0.429              0.422         -0.006
+     20    20     0.496   0.501       0.003     0.500              0.497         -0.003
+     20    25     0.549   0.444       0.007     0.556              0.553         -0.003
+     20    30     0.593   0.396       0.011     0.600              0.599         -0.001
+
+   same, FULL 5Y
+ target  stop  p_target  p_stop  unresolved  theory_p  p_target_resolved  noise_penalty
+     20     3     0.131   0.869       0.000     0.130              0.131          0.001
+     20     4     0.165   0.835       0.000     0.167              0.165         -0.002
+     20     5     0.196   0.803       0.001     0.200              0.196         -0.004
+     20     6     0.225   0.775       0.001     0.231              0.225         -0.006
+     20     8     0.279   0.720       0.002     0.286              0.279         -0.006
+     20    10     0.327   0.671       0.002     0.333              0.327         -0.006
+     20    12     0.368   0.629       0.003     0.375              0.369         -0.006
+     20    15     0.424   0.573       0.004     0.429              0.425         -0.003
+     20    20     0.495   0.499       0.006     0.500              0.498         -0.002
+     20    25     0.550   0.442       0.008     0.556              0.555         -0.001
+     20    30     0.596   0.394       0.010     0.600              0.602          0.002
+
+B) MAE of eventual 20-pt winners (LAST 12M, n=25119), points at today's price
+   percentile  p50  p75  p90  p95
+   lower bnd   13.5  34.5  71.0  104.3
+   upper bnd   14.9  35.6  71.7  105.0
+   share of eventual winners a 5-pt stop would have killed: 77% (upper) / 70% (lower)
+   share of eventual winners a 6.25-pt stop would have killed: 73% (upper) / 67% (lower)
+   share of eventual winners a 8-pt stop would have killed: 67% (upper) / 62% (lower)
+   share of eventual winners a 10-pt stop would have killed: 61% (upper) / 57% (lower)
+   share of eventual winners a 12-pt stop would have killed: 56% (upper) / 53% (lower)
+   share of eventual winners a 15-pt stop would have killed: 50% (upper) / 47% (lower)
+
+B) MAE of eventual 20-pt winners (FULL 5Y, n=25695), points at today's price
+   percentile  p50  p75  p90  p95
+   lower bnd   13.8  35.9  73.1  109.8
+   upper bnd   15.3  36.8  73.5  110.2
+   share of eventual winners a 5-pt stop would have killed: 77% (upper) / 70% (lower)
+   share of eventual winners a 6.25-pt stop would have killed: 73% (upper) / 67% (lower)
+   share of eventual winners a 8-pt stop would have killed: 67% (upper) / 62% (lower)
+   share of eventual winners a 10-pt stop would have killed: 62% (upper) / 58% (lower)
+   share of eventual winners a 12-pt stop would have killed: 57% (upper) / 54% (lower)
+   share of eventual winners a 15-pt stop would have killed: 51% (upper) / 48% (lower)
+
+C/D) NOISE BY TIME OF DAY, LAST 12M (points at today's price; DevStop = mean 2-bar TR + k*sd)
+       med_1m_range  med_atr_proxy  tr2_mean  tr2_sd  er10  devstop_warn  devstop_1  devstop_2.2  devstop_3.6
+09:30         25.26          30.17     42.58   26.76  0.30         42.58      69.33       101.44       138.91
+10:00         20.76          26.10     37.24   33.85  0.28         37.24      71.09       111.71       159.11
+10:30         17.49          21.67     30.67   24.82  0.27         30.67      55.50        85.28       120.04
+11:00         15.21          19.37     27.51   24.44  0.27         27.51      51.94        81.27       115.48
+11:30         13.99          17.95     25.48   19.47  0.29         25.48      44.95        68.32        95.58
+12:00         12.91          16.71     23.66   18.97  0.27         23.66      42.63        65.39        91.95
+12:30         11.82          15.83     22.57   18.73  0.27         22.57      41.30        63.77        90.00
+13:00         12.03          16.78     23.94   32.63  0.27         23.94      56.57        95.73       141.42
+13:30         11.64          16.23     23.11   24.30  0.28         23.11      47.40        76.56       110.57
+14:00         11.87          16.13     22.93   20.53  0.26         22.93      43.46        68.09        96.84
+14:30         10.96          15.54     21.98   20.23  0.26         21.98      42.21        66.48        94.81
+15:00         11.29          15.76     22.34   19.73  0.26         22.34      42.07        65.74        93.37
+15:30         14.12          18.96     26.91   22.86  0.29         26.91      49.77        77.20       109.20
+
+E) SWEEP OVERSHOOT, LAST 12M: price takes a 15-bar 1m high/low and closes back inside within 3 bars (n=20,146)
+   how far past the level the wick went, points: p50=4.3, p75=9.4, p90=17.9, p95=25.4, p99=47.4

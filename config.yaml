@@ -1,0 +1,84 @@
+# NQ Live Dashboard config. Secrets go in .env, never here.
+
+instrument:
+  symbol: NQ                # NQ or MNQ
+  tick: 0.25
+  point_value: {NQ: 20.0, MNQ: 2.0}
+
+timezone: America/New_York
+session:
+  day_start: "18:00"        # trading day runs 18:00 -> 17:00 ET, labelled by end date
+  maintenance: ["17:00", "18:00"]
+
+bars:
+  close_grace_s: 2.0        # a 1m bar closes this long after the minute ends (late ticks accepted)
+  history_days: 5           # ring buffer / backfill depth, in trading days
+
+engine:
+  max_bars_1m: 3000         # analysis window per frame
+  scan_tail: 30             # bars passed to scan() per close (only the newest bar's signals are kept)
+  # regime thresholds, 1m and 5m (same as pattern_engine defaults to start)
+  regime_1m: {adx_trend: 25.0, adx_range: 20.0}
+  regime_5m: {adx_trend: 25.0, adx_range: 20.0}
+
+storage:
+  db_path: data/nq.db
+
+replay:
+  path: data/nq_1m.parquet
+  speed: 30                 # 1x - 60x
+  ticks_per_bar: 4          # synthetic intrabar ticks O -> H/L -> L/H -> C
+
+# --- phase 2+ ------------------------------------------------------------
+account:
+  max_loss_usd: 500          # liquidation when day P&L <= -500
+  day_target_usd: 1500
+  trailing: false            # if true, the floor trails the intraday equity high
+  contracts: 2
+  instrument: NQ             # NQ = $20/pt, MNQ = $2/pt
+  per_trade_stop_usd: 250    # planned risk per trade
+  cost_pts_round_trip: 0.5   # slippage + commission
+  max_losses_per_day: 2
+  trades_left: 8
+  planned_stop_pts: 10
+  planned_target_pts: 20
+
+planner:
+  min_r: 2.0
+  min_r_one_shot: 3.3
+  lunch: ["11:30", "13:30"]
+  last_entry: "15:30"
+  chase_r: 0.5
+
+news:
+  path: data/us_calendar.csv
+  lockout_before_min: 5
+  lockout_after_min: 5
+  alert_before_min: 2
+
+noise:
+  baseline_price: 27500
+  # 30-min ET window -> [median 1m range, kase warn (mean TR2), devstop 1, devstop 2.2]
+  baseline:
+    "09:30": [25.3, 42.6, 69.3, 101.4]
+    "10:00": [20.8, 37.2, 71.1, 111.7]
+    "10:30": [17.5, 30.7, 55.5, 85.3]
+    "11:00": [15.2, 27.5, 51.9, 81.3]
+    "11:30": [14.0, 25.5, 45.0, 68.3]
+    "12:00": [12.9, 23.7, 42.6, 65.4]
+    "12:30": [11.8, 22.6, 41.3, 63.8]
+    "13:00": [12.0, 23.9, 56.6, 95.7]
+    "13:30": [11.6, 23.1, 47.4, 76.6]
+    "14:00": [11.9, 22.9, 43.5, 68.1]
+    "14:30": [11.0, 22.0, 42.2, 66.5]
+    "15:00": [11.3, 22.3, 42.1, 65.7]
+    "15:30": [14.1, 26.9, 49.8, 77.2]
+  sweep_overshoot: {p50: 4.3, p75: 9.4, p90: 17.9, p95: 25.4, p99: 47.4}
+  stop_floor_mult: 1.5
+
+projectx:
+  # Firm-specific; check https://gateway.docs.projectx.com
+  api_url: https://api.topstepx.com
+  market_hub: https://rtc.topstepx.com/hubs/market
+  user_hub: https://rtc.topstepx.com/hubs/user
+  live_contracts: true

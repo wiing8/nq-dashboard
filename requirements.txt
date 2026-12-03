@@ -1,0 +1,13 @@
+pandas>=2.2
+numpy>=1.26
+pyyaml>=6
+pyarrow>=15
+streamlit>=1.37
+plotly>=5.20
+python-dotenv>=1.0
+pytest>=8
+# live feed (phase 3)
+project-x-py>=3.0 ; python_version >= "3.12"
+signalrcore>=0.9.5
+# optional desktop notifications (phase 4)
+# plyer>=2.1
