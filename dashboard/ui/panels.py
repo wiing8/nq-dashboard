@@ -103,3 +103,76 @@ def signals_frame(state) -> pd.DataFrame:
     cols = ["time", "tf", "setup", "side", "order", "entry", "stop", "target", "planned_r", "risk_pts",
             "target_level", "regime", "location", "trigger"]
     return df[cols].iloc[::-1].reset_index(drop=True)
+
+
+LEVEL_COLORS = {"green": "#00c853", "amber": "#ffab00", "red": "#ff1744"}
+
+
+def checklist_html(res: dict) -> str:
+    if res.get("error"):
+        return f'<div class="nq-banner" style="background:#b71c1c">{esc(res["error"])}</div>'
+    head = (f'<div class="row" style="display:flex;justify-content:space-between;font-weight:600">'
+            f'<span title="(stop pts + cost) × $/pt × contracts">risk ${res["risk_usd"]:,.0f}</span>'
+            f'<span title="(target pts − cost) × $/pt × contracts">reward ${res["reward_usd"]:,.0f}</span>'
+            f'<span title="target pts ÷ stop pts">{res["r"]:.2f}R</span>'
+            f'<span title="stop / target distance in points">{res["stop_pts"]:.2f} / {res["tgt_pts"]:.2f} pts</span></div>')
+    rows = "".join(
+        f'<div class="row" style="display:flex;gap:8px"><span style="color:{LEVEL_COLORS[c["level"]]}">●</span>'
+        f'<span style="width:150px;color:#8a94a6">{esc(c["check"])}</span>'
+        f'<span title="{esc(c.get("tip", ""))}" style="cursor:help">{esc(c["msg"])}</span></div>'
+        for c in res["checks"])
+    return f'<div class="nq-panel">{head}{rows}</div>'
+
+
+def noise_panel_html(n: dict | None) -> str:
+    if not n:
+        return panel_html("Noise", [("—", "warming up", "")])
+    tod = f'{n["tod_ratio"]:.2f}×' if n.get("tod_ratio") is not None else "n/a (outside 09:30–16:00)"
+    base = n.get("baseline") or {}
+    so = n.get("sweep_overshoot", {})
+    rows = [
+        ("Stop floor", f'{n["stop_floor"]:.1f} pts', "1.5 × avg_range_20 (mean high−low of last 20 closed 1m bars)"),
+        ("Avg 1m range (20)", f'{n["avg_range_20"]:.1f} pts', "mean(high − low), last 20 closed 1m bars"),
+        ("ToD ratio", tod, f'avg_range_20 ÷ baseline median 1m range for the {n.get("window") or "—"} window '
+                           f'({base.get("median_range", float("nan")):.1f} pts scaled to price)'),
+        ("ATR14 1m", f'{n["atr14_1m"]:.1f} pts', "Wilder ATR(14) on closed 1m bars"),
+        ("Kase warn / DS1", f'{n["devstop_warn"]:.1f} / {n["devstop_1"]:.1f}',
+         "Kase two-bar TR over last 30 bars: mean, mean + 1 sd"),
+        ("DS2.2 / DS3.6", f'{n["devstop_2_2"]:.1f} / {n["devstop_3_6"]:.1f}', "mean TR2 + 2.2 sd / + 3.6 sd"),
+        ("Sweep overshoot p50/p75/p90", f'{so.get("p50", 0):.1f} / {so.get("p75", 0):.1f} / {so.get("p90", 0):.1f}',
+         "5y baseline percentiles × ToD ratio × price/27,500"),
+        ("ER10", f'{n["er10"]:.2f}', "Kaufman efficiency ratio, 10 bars: |net change| ÷ Σ|changes|. Low = choppy"),
+    ]
+    return panel_html("Noise", rows)
+
+
+def account_panel_html(c: dict) -> str:
+    color = "#ff5252" if c["inside_noise"] else "#e6e6e6"
+    rows = [
+        ("Day P&L", f'${c["pnl"]:,.0f}', "Realized + unrealized (manual entry in replay)"),
+        ("Room to liquidation", f'${c["room_usd"]:,.0f}', "max_loss + day P&L (trailing: max_loss − drawdown from peak)"),
+        ("Room in points", f'{c["room_pts"]:.1f} pts @ {c["contracts"]} {c["instrument"]}',
+         "room $ ÷ ($/pt × contracts). Red when smaller than the stop floor"),
+        ("Pass odds (rest of day)", f'{c["pass_odds"]:.0%}',
+         f'DP: P(+${c["goal"]:,.0f} before −${c["max_loss"]:,.0f}), {c["stop_pts"]:g}/{c["tgt_pts"]:g} pt bracket, '
+         f'cost {c["cost"]} pts, win prob = stop/(stop+target) + edge {c["edge"]:.0%}'),
+    ]
+    body = panel_html("Account", rows)
+    if c["inside_noise"]:
+        body = body.replace(f'>{c["room_pts"]:.1f} pts', f' style="color:{color}">{c["room_pts"]:.1f} pts', 1)
+    banners = "".join(f'<div class="nq-banner" style="background:#b71c1c">{esc(b)}</div>' for b in c["banners"])
+    return body.replace("</h4>", "</h4>" + banners, 1)
+
+
+def news_html(nw: dict | None) -> str:
+    if not nw:
+        return ""
+    if nw.get("locked"):
+        return f'<div class="nq-banner" style="background:#6a1b9a">NEWS LOCKOUT: {esc(nw["current"])}</div>'
+    if nw.get("next") is not None:
+        s = int(nw["countdown_s"])
+        cd = f"{s // 86400}d {s % 86400 // 3600}h" if s >= 86400 else f"{s // 3600}h {s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m {s % 60:02d}s"
+        style = "background:#8e24aa" if nw.get("alert_due") else "background:#2a3142"
+        return (f'<div class="nq-banner" style="{style}" title="Next high-impact release; lockout ±5 min">'
+                f'Next high-impact: {esc(nw["next_name"])} {nw["next"]:%a %H:%M} · in {cd}</div>')
+    return ""

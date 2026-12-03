@@ -102,32 +102,148 @@ with st.sidebar:
             st.rerun()
 
 
+# ------------------------------------------------------------------ helpers
+from dataclasses import replace as _replace  # noqa: E402
+
+from dashboard import challenge, news as news_mod, planner, status as status_mod  # noqa: E402
+
+ss = st.session_state
+for k, v in {"pnl": 0.0, "losses": 0, "edge_pp": 0, "pl_side": "long", "pl_entry": 0.0, "pl_stop": 0.0,
+             "pl_target": 0.0, "pl_setup": "", "pl_order": "market", "pl_one_shot": False}.items():
+    ss.setdefault(k, v)
+
+
+def account_now(state):
+    n = state.noise or {}
+    return challenge.account_state(cfg, pnl=float(ss.pnl), losses=int(ss.losses), stop_floor=n.get("stop_floor"),
+                                   edge=ss.edge_pp / 100)
+
+
+def live_card(state, acct):
+    """Engine card + live account line (account inputs change between bar closes)."""
+    if not state.card:
+        return state
+    card, help_ = status_mod.build_card(_replace(state, challenge=acct), cfg)
+    return _replace(state, card=card, card_help=help_)
+
+
+def planner_overlay():
+    if ss.pl_entry and ss.pl_stop:
+        return chart_mod.make_noise_overlay(ss.pl_entry, ss.pl_side)
+    return chart_mod.make_noise_overlay()
+
+
 # ------------------------------------------------------------------ layout
 left, right = st.columns([2.35, 1], gap="small")
+news_cfg = cfg.get("news", {})
 
 
 @st.fragment(run_every=1.0)
 def main_panel():
     state, live = runner.snapshot()
+    acct = account_now(state)
     st.markdown(panels.header_html(state, live), unsafe_allow_html=True)
     if live.error:
         st.error("Runner error"); st.code(live.error)
-    st.markdown(panels.status_card_html(state), unsafe_allow_html=True)
-    fig = chart_mod.build_chart(state, live, tf=st.session_state.get("tf", "1m"),
-                                n_bars=st.session_state.get("n_bars", 180))
+    if live.now is not None:
+        st.markdown(panels.news_html(news_mod.from_cfg(cfg, live.now, runner.news_df)), unsafe_allow_html=True)
+    st.markdown(panels.status_card_html(live_card(state, acct)), unsafe_allow_html=True)
+    overlays = [chart_mod.overlay_vwap, planner_overlay(),
+                chart_mod.make_news_overlay(runner.news_df, news_cfg.get("lockout_before_min", 5),
+                                            news_cfg.get("lockout_after_min", 5))]
+    fig = chart_mod.build_chart(state, live, tf=ss.get("tf", "1m"), n_bars=ss.get("n_bars", 180),
+                                overlays=overlays)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="chart")
 
 
 @st.fragment(run_every=2.0)
-def side_panel():
+def account_panel():
+    state, _ = runner.snapshot()
+    st.markdown(panels.account_panel_html(account_now(state)), unsafe_allow_html=True)
+
+
+def account_inputs():
+    with st.expander("Account inputs" + (" (manual, replay)" if mode == "replay" else ""), expanded=False):
+        c1, c2 = st.columns(2)
+        c1.number_input("Day P&L $", step=50.0, key="pnl", help="Realized + unrealized. Live mode: from user hub.")
+        c2.number_input("Losses today", min_value=0, step=1, key="losses",
+                        help=f"Day over after {cfg['account'].get('max_losses_per_day', 2)} losses")
+        st.slider("Assumed edge (+pp win rate)", 0, 15, key="edge_pp",
+                  help="Added to the no-edge win probability stop/(stop+target) in the pass-odds DP")
+
+
+def _prefill():
+    """One click on a signal or level fills the planner."""
+    pick = ss.get("pl_pick")
+    state = runner.state
+    if not pick or pick == "—":
+        return
+    kind, i = pick.split(":", 1)
+    if kind == "sig":
+        s = state.signals[int(i)]
+        ss.pl_side, ss.pl_entry, ss.pl_stop, ss.pl_target = s["side"], float(s["entry"]), float(s["stop"]), float(s["target"])
+        ss.pl_setup, ss.pl_order = s["setup"], s["order"]
+    else:
+        lv = state.levels[int(i)]
+        price = state.last_price
+        nf = (state.noise or {}).get("stop_floor", 10.0)
+        p = lv["price"]
+        side = "long" if p < price else "short"
+        sg = 1 if side == "long" else -1
+        ss.pl_side, ss.pl_order, ss.pl_setup = side, "limit", ""
+        ss.pl_entry = round(p * 4) / 4
+        ss.pl_stop = round((p - sg * max(nf, 2)) * 4) / 4
+        ss.pl_target = round((p + sg * 2 * max(nf, 2)) * 4) / 4
+
+
+@st.fragment
+def planner_panel():
     state, live = runner.snapshot()
+    st.markdown('<div class="nq-panel" style="margin-bottom:2px"><h4>Trade planner</h4></div>', unsafe_allow_html=True)
+    opts = ["—"] + [f"sig:{i}" for i in range(len(state.signals))][-12:][::-1] + \
+           [f"lvl:{i}" for i, lv in enumerate(state.levels) if lv.get("kind") not in ("vwap", "fvg")]
+
+    def label(o):
+        if o == "—":
+            return "prefill from signal / level…"
+        k, i = o.split(":", 1)
+        if k == "sig":
+            s = state.signals[int(i)]
+            return f"{pd.Timestamp(s['time']):%H:%M} {s['tf']} {s['setup']} {s['side']} @ {s['entry']:,.2f}"
+        lv = state.levels[int(i)]
+        return f"level: {lv['name']} {lv['price']:,.2f}"
+    st.selectbox("Prefill", opts, format_func=label, key="pl_pick", on_change=_prefill, label_visibility="collapsed")
+    c1, c2, c3 = st.columns(3)
+    c1.radio("Side", ["long", "short"], key="pl_side", horizontal=True)
+    c2.selectbox("Order", ["market", "limit"], key="pl_order", help="limit = limit-on-retest (enables chase check)")
+    c3.selectbox("Setup", ["", "A", "B", "C", "D"], key="pl_setup", format_func=lambda x: x or "none", help="Tag for the regime check")
+    c1, c2, c3 = st.columns(3)
+    c1.number_input("Entry", step=0.25, key="pl_entry", format="%.2f")
+    c2.number_input("Stop", step=0.25, key="pl_stop", format="%.2f")
+    c3.number_input("Target", step=0.25, key="pl_target", format="%.2f")
+    st.checkbox("One-shot mode (R ≥ 3.3)", key="pl_one_shot")
+    if not (ss.pl_entry and ss.pl_stop and ss.pl_target):
+        st.caption("Enter entry / stop / target, or prefill from a signal or level.")
+        return
+    acct = account_now(state)
+    nw = news_mod.from_cfg(cfg, live.now, runner.news_df) if live.now is not None else {}
+    ctx = planner.Context(
+        now=live.now or state.ts, price=live.last_price or state.last_price,
+        regime=state.regime_5m or state.regime_1m, levels=list(state.levels),
+        stop_floor=(state.noise or {}).get("stop_floor"),
+        sweep_p75=(state.noise or {}).get("sweep_overshoot", {}).get("p75"),
+        news_locked=bool(nw.get("locked")), pnl=float(ss.pnl), room_usd=acct["room_usd"], edge=ss.edge_pp / 100)
+    res = planner.evaluate(planner.Plan(ss.pl_side, float(ss.pl_entry), float(ss.pl_stop), float(ss.pl_target),
+                                        ss.pl_setup or None, ss.pl_order, bool(ss.pl_one_shot)), ctx, cfg)
+    st.markdown(panels.checklist_html(res), unsafe_allow_html=True)
+    st.caption(f"Checked at {ctx.now:%H:%M:%S} ET · price {ctx.price:,.2f} · re-checks on any input change")
+
+
+@st.fragment(run_every=2.0)
+def noise_panel():
+    state, _ = runner.snapshot()
+    st.markdown(panels.noise_panel_html(state.noise), unsafe_allow_html=True)
     st.markdown(panels.regime_panel_html(state), unsafe_allow_html=True)
-    st.markdown(panels.panel_html("Account", [("—", "phase 2", "challenge.py: room to liquidation, pass odds")]),
-                unsafe_allow_html=True)
-    st.markdown(panels.panel_html("Trade planner", [("—", "phase 2", "planner.py: checklist")]),
-                unsafe_allow_html=True)
-    st.markdown(panels.panel_html("Noise", [("—", "phase 2", "noise.py: stop floor, ToD ratio, ER10")]),
-                unsafe_allow_html=True)
 
 
 @st.fragment(run_every=2.0)
@@ -135,7 +251,7 @@ def bottom_panel():
     state, _ = runner.snapshot()
     t1, t2, t3 = st.tabs(["Alert log", "Signals today", "Journal / MAE edge"])
     with t1:
-        st.caption("Alerts arrive in phase 4.")
+        st.caption("Alerts arrive in phase 4 (setup alerts from 5m closes only).")
     with t2:
         df = panels.signals_frame(state)
         if df.empty:
@@ -149,5 +265,8 @@ def bottom_panel():
 with left:
     main_panel()
 with right:
-    side_panel()
+    account_panel()
+    account_inputs()
+    planner_panel()
+    noise_panel()
 bottom_panel()

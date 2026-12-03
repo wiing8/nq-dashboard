@@ -42,6 +42,11 @@ class Runner:
                               contract=cfg.get("instrument", {}).get("symbol", "NQ"),
                               history_days=int(bcfg.get("history_days", 5)))
         self.builder = BarBuilder(grace_s=float(bcfg.get("close_grace_s", 2.0)))
+        if news_events is None:
+            from .news import load_calendar
+            npath = resolve(cfg.get("news", {}).get("path", "data/us_calendar.csv"))
+            news_events = load_calendar(npath) if npath.exists() else None
+        self.news_df = news_events
         self.engine = Engine(cfg, self.store, news_events=news_events, extras=extras)
         self.error: str | None = None
         self.bars_closed = 0

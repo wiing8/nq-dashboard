@@ -55,6 +55,7 @@ class State:
     alerts: tuple = ()
     frame_1m: pd.DataFrame | None = None       # analysed 1m window (chart reads the tail)
     frame_5m: pd.DataFrame | None = None       # analysed closed 5m bars
+    vwap: pd.DataFrame | None = None           # today's session/RTH VWAP + bands
     engine_ms: float = 0.0
 
     def compare_view(self) -> dict:
@@ -100,9 +101,20 @@ class Engine:
         self.reg1 = e.get("regime_1m") or {}
         self.reg5 = e.get("regime_5m") or {}
         self.store = store
+        if isinstance(news_events, pd.DataFrame):
+            self.news_df = news_events
+            news_events = list(news_events["ts"])
+        else:
+            self.news_df = pd.DataFrame({"ts": pd.DatetimeIndex([pd.Timestamp(t) for t in (news_events or [])]),
+                                         "name": "release", "impact": "high"})
         self.news_events = sorted(pd.Timestamp(t) for t in (news_events or []))
         self.on_state = on_state
-        self.extras = extras or []             # callables(engine, state) -> dict of State updates
+        if extras is None:
+            from . import levels_extra, noise
+            from . import news as news_mod
+            extras = [noise.extra, levels_extra.extra,
+                      lambda eng, st: {"news": news_mod.from_cfg(eng.cfg, st.ts + ONE, eng.news_df)}]
+        self.extras = extras                   # callables(engine, state) -> dict of State updates
         self._state = State()
         self._lock = threading.Lock()
         self._seq = 0

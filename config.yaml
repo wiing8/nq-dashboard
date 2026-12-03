@@ -82,3 +82,6 @@ projectx:
   market_hub: https://rtc.topstepx.com/hubs/market
   user_hub: https://rtc.topstepx.com/hubs/user
   live_contracts: true
+
+alerts:
+  setup_timeframes: ["5m"]   # setup ARMED/FIRED alerts only from 5m closes

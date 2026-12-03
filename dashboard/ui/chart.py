@@ -193,3 +193,53 @@ def build_chart(state, live=None, tf: str = "1m", n_bars: int = 240, height: int
             pd.DatetimeIndex([fb["ts"]]) if fb else view.index[:0]).tz_convert("America/New_York").tz_localize(None), step)),
     )
     return fig
+
+
+# ------------------------------------------------------------------ phase-2 overlays
+def overlay_vwap(fig, state, view, x, tf):
+    vw = state.vwap
+    if vw is None or tf != "1m":
+        return
+    v = vw.reindex(view.index)
+    for pre, color, nm in (("s_", "#80cbc4", "Session VWAP"), ("r_", "#f48fb1", "RTH VWAP")):
+        if f"{pre}vwap" not in v:
+            continue
+        fig.add_trace(go.Scatter(x=x, y=v[f"{pre}vwap"], mode="lines", name=nm, line=dict(width=1.4, color=color),
+                                 hovertemplate=nm + " %{y:,.2f}<extra></extra>"))
+        for b in ("up1", "dn1", "up2", "dn2"):
+            fig.add_trace(go.Scatter(x=x, y=v[f"{pre}{b}"], mode="lines", showlegend=False, hoverinfo="skip",
+                                     line=dict(width=0.6, color=color, dash="dot" if b.endswith("2") else "dash")))
+
+
+def make_noise_overlay(entry: float | None = None, side: str | None = None):
+    """Band entry ± stop_floor plus DevStop lines on the risk side (or around last price)."""
+    def ov(fig, state, view, x, tf):
+        n = state.noise
+        if not n:
+            return
+        ref = entry if entry is not None else state.last_price
+        x0 = x[-1] - pd.Timedelta(minutes=(30 if tf == "1m" else 150))
+        x1 = x[-1] + pd.Timedelta(minutes=(12 if tf == "1m" else 60))
+        fig.add_shape(type="rect", x0=x0, x1=x1, y0=ref - n["stop_floor"], y1=ref + n["stop_floor"],
+                      fillcolor="rgba(255,235,59,0.07)", line=dict(width=0.5, color="rgba(255,235,59,0.35)"))
+        sides = [-1] if side == "long" else [1] if side == "short" else [-1, 1]
+        for k, nm in (("devstop_1", "DS1"), ("devstop_2_2", "DS2.2")):
+            for s in sides:
+                y = ref + s * n[k]
+                fig.add_shape(type="line", x0=x0, x1=x1, y0=y, y1=y, line=dict(width=0.8, color="#fff176", dash="dot"))
+                fig.add_annotation(x=x0, y=y, text=nm, showarrow=False, xanchor="left", yanchor="bottom",
+                                   font=dict(size=9, color="#fff176"))
+    return ov
+
+
+def make_news_overlay(events: pd.DataFrame | None, before=5, after=5):
+    def ov(fig, state, view, x, tf):
+        if events is None or events.empty:
+            return
+        t0, t1 = view.index[0], view.index[-1] + pd.Timedelta(minutes=30)
+        for r in events[(events["ts"] >= t0 - pd.Timedelta(minutes=after)) & (events["ts"] <= t1)].itertuples():
+            fig.add_vrect(x0=_ts(r.ts - pd.Timedelta(minutes=before)), x1=_ts(r.ts + pd.Timedelta(minutes=after)),
+                          fillcolor="rgba(156,39,176,0.22)", line_width=0, layer="below",
+                          annotation_text=r.name, annotation_position="top left",
+                          annotation_font=dict(size=9, color="#ce93d8"))
+    return ov
