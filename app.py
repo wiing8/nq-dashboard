@@ -68,6 +68,13 @@ def get_runner(mode: str, path: str | None, date: str | None, speed: float, star
         from dashboard.feeds.projectx_feed import ProjectXFeed  # phase 3
         feed = ProjectXFeed(cfg)
         runner = Runner(cfg, feed)
+    from dashboard.alerts import AlertManager
+    from dashboard.journal import ManualTrade
+    acfg = cfg.get("alerts", {})
+    runner.alerts = AlertManager(cfg, desktop=bool(acfg.get("desktop")))
+    runner.alerts.store = runner.store
+    runner.listeners.append(runner.alerts.on_state)
+    runner.manual_trades = [ManualTrade.from_json(j) for j in runner.store.load_journal()]
     return runner.start()
 
 
@@ -105,7 +112,7 @@ with st.sidebar:
 # ------------------------------------------------------------------ helpers
 from dataclasses import replace as _replace  # noqa: E402
 
-from dashboard import challenge, news as news_mod, planner, status as status_mod  # noqa: E402
+from dashboard import alerts as alerts_mod, challenge, journal, news as news_mod, planner, status as status_mod  # noqa: E402,E501
 
 ss = st.session_state
 for k, v in {"pnl": 0.0, "losses": 0, "edge_pp": 0, "pl_side": "long", "pl_entry": 0.0, "pl_stop": 0.0,
@@ -167,8 +174,21 @@ def main_panel():
 
 @st.fragment(run_every=2.0)
 def account_panel():
-    state, _ = runner.snapshot()
-    st.markdown(panels.account_panel_html(account_now(state)), unsafe_allow_html=True)
+    state, live = runner.snapshot()
+    acct = account_now(state)
+    st.markdown(panels.account_panel_html(acct), unsafe_allow_html=True)
+    if live.now is not None:
+        runner.alerts.check_account(acct, live.now, (acct["stop_pts"] + acct["cost"]) * acct["pv"])
+    if "_alert_seq" not in ss:
+        ss["_alert_seq"] = runner.alerts.last_seq      # don't replay old alerts on page load
+    new = runner.alerts.since(ss["_alert_seq"])
+    if new:
+        ss["_alert_seq"] = new[-1].seq
+        for a in new[-3:]:
+            st.toast(f"{a.kind.upper()}: {a.msg}", icon="🔔")
+        if cfg.get("alerts", {}).get("sound", True):
+            st.audio(alerts_mod.beep_wav(1046 if any(a.level == "critical" for a in new) else 880),
+                     format="audio/wav", autoplay=True)
 
 
 def account_inputs():
@@ -259,12 +279,35 @@ def noise_panel():
     st.markdown(panels.regime_panel_html(state), unsafe_allow_html=True)
 
 
+def alert_frame():
+    rows = [{"time": a.ts.strftime("%H:%M"), "kind": a.kind, "level": a.level, "message": a.msg}
+            for a in reversed(runner.alerts.log)]
+    return pd.DataFrame(rows)
+
+
+def journal_frame(state, live):
+    bars = runner.store.frame()
+    trades = [journal.manual_to_dict(m) for m in runner.manual_trades]
+    if mode == "live" and hasattr(runner.feed, "account_snapshot"):
+        trades += journal.group_fills(journal.fills_from_projectx(runner.feed.account_snapshot()["fills"]))
+    if not trades or bars.empty:
+        return pd.DataFrame()
+    return journal.build(trades, bars, cfg, state, runner.news_df, now=live.now)
+
+
 @st.fragment(run_every=2.0)
 def bottom_panel():
-    state, _ = runner.snapshot()
+    state, live = runner.snapshot()
     t1, t2, t3 = st.tabs(["Alert log", "Signals today", "Journal / MAE edge"])
     with t1:
-        st.caption("Alerts arrive in phase 4 (setup alerts from 5m closes only).")
+        df = alert_frame()
+        tfs = ", ".join(cfg.get("alerts", {}).get("setup_timeframes", ["5m"]))
+        st.caption(f"Setup alerts from {tfs} closes; sweeps of key levels; 5m regime changes; news in 2 min; "
+                   "room below one stop. Each fires once.")
+        if df.empty:
+            st.caption("No alerts yet.")
+        else:
+            st.dataframe(df, width="stretch", height=240, hide_index=True)
     with t2:
         df = panels.signals_frame(state)
         if df.empty:
@@ -272,7 +315,73 @@ def bottom_panel():
         else:
             st.dataframe(df, width="stretch", height=260, hide_index=True)
     with t3:
-        st.caption("Journal and MAE/MFE edge panel arrive in phase 4.")
+        jdf = journal_frame(state, live)
+        edge = journal.edge_summary(jdf, cfg, state.last_price) if len(jdf) else None
+        c1, c2 = st.columns([1.6, 1])
+        with c1:
+            if jdf.empty:
+                st.caption("No trades yet. " + ("Fills from the user hub appear here." if mode == "live"
+                                                 else "Log replay trades with the form on the right."))
+            else:
+                show = jdf.drop(columns=["id"]).copy()
+                for c in ("entry_ts", "exit_ts"):
+                    show[c] = pd.to_datetime(show[c]).dt.strftime("%H:%M")
+                st.dataframe(show.round(2), width="stretch", height=260, hide_index=True,
+                             column_config={
+                                 "mae_pts": st.column_config.NumberColumn("MAE", help="Max adverse excursion, pts, "
+                                                                          "from 1m bars entry→exit (entry/exit bars in full)"),
+                                 "mfe_pts": st.column_config.NumberColumn("MFE", help="Max favourable excursion, pts"),
+                                 "r_realized": st.column_config.NumberColumn("R real", help="pnl pts ÷ planned stop pts"),
+                                 "r_planned": st.column_config.NumberColumn("R plan", help="target pts ÷ stop pts")})
+                st.download_button("Export CSV", journal.to_csv(jdf), "journal.csv", "text/csv")
+        with c2:
+            if edge is not None:
+                st.markdown(f"**Edge panel** · {edge['verdict']}",
+                            help="Random-entry baseline from the 5-year 1m study: winners that reached +20 pts "
+                                 "went a median 14.9 pts (p75 ≈ 35) against first, scaled to price. If your "
+                                 "winners' heat isn't clearly lower, the entries have no measurable edge yet.")
+                if edge["n_winners"]:
+                    st.plotly_chart(panels.mae_hist(edge), width="stretch", config={"displayModeBar": False})
+    if mode == "replay":
+        journal_form(state, live)
+
+
+@st.fragment
+def journal_form(state, live):
+    with st.expander("Log a replay trade (manual)"):
+        now = live.now or state.ts
+        c = st.columns(6)
+        side = c[0].radio("Side", ["long", "short"], key="j_side", horizontal=True)
+        n = c[1].number_input("Contracts", 1, 20, int(cfg["account"].get("contracts", 1)), key="j_n")
+        setup = c[2].selectbox("Setup", ["", "A", "B", "C", "D"], key="j_setup", format_func=lambda x: x or "none")
+        e_t = c[3].text_input("Entry time ET", f"{now:%H:%M}", key="j_et")
+        x_t = c[4].text_input("Exit time ET (blank = open)", "", key="j_xt")
+        fees = c[5].number_input("Fees $", 0.0, step=1.0, key="j_fees")
+        c = st.columns(4)
+        e = c[0].number_input("Entry", value=float(ss.get("pl_entry") or (state.last_price or 0.0)), step=0.25,
+                              format="%.2f", key="j_e")
+        x = c[1].number_input("Exit", value=0.0, step=0.25, format="%.2f", key="j_x")
+        sp = c[2].number_input("Stop", value=float(ss.get("pl_stop") or 0.0), step=0.25, format="%.2f", key="j_s")
+        tg = c[3].number_input("Target", value=float(ss.get("pl_target") or 0.0), step=0.25, format="%.2f", key="j_t")
+        if st.button("Add trade"):
+            day = (now + pd.Timedelta(hours=6)).normalize() - pd.Timedelta(hours=6)
+
+            def at(hm):
+                h, m = map(int, hm.split(":"))
+                t = now.normalize() + pd.Timedelta(hours=h, minutes=m)
+                return t - pd.Timedelta(days=1) if t > now + pd.Timedelta(minutes=1) and t - pd.Timedelta(days=1) >= day else t
+            try:
+                et_, xt_ = at(e_t), (at(x_t) if x_t.strip() else None)
+                if et_ > now or (xt_ is not None and (xt_ > now or xt_ < et_)):
+                    raise ValueError(f"times must be ≤ {now:%H:%M} (feed clock) and exit after entry")
+                m = journal.ManualTrade(side, at(e_t), float(e), at(x_t) if x_t.strip() else None,
+                                        float(x) if x_t.strip() else None, int(n), sp or None, tg or None,
+                                        setup or None, float(fees))
+                runner.manual_trades.append(m)
+                runner.store.save_journal(m.id, m.to_json())
+                st.success(f"Logged {side} {n} @ {e:,.2f}")
+            except Exception as ex:
+                st.error(f"Could not log trade: {ex}")
 
 
 with left:

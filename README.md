@@ -38,5 +38,5 @@ python -m pytest                 # includes the full-day replay (~3 min)
 - [x] Phase 1: replay core (ReplayFeed → BarBuilder → BarStore → Engine → State → chart + status card)
 - [x] Phase 2: noise, extra levels, challenge, planner, news
 - [x] Phase 3: ProjectX live feed (offline-tested; not yet run against the real API)
-- [ ] Phase 4: alerts + journal
+- [x] Phase 4: alerts (setup alerts 5m only) + journal, MAE/MFE edge panel, CSV export
 - [ ] Phase 5: polish

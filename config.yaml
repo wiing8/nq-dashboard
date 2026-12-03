@@ -86,3 +86,10 @@ projectx:
 
 alerts:
   setup_timeframes: ["5m"]   # setup ARMED/FIRED alerts only from 5m closes
+  sound: true
+  desktop: false             # plyer desktop notifications (pip install plyer)
+
+journal:
+  baseline_mae_median: 14.9  # random-entry winners' median MAE before +20 pts (at 27,500)
+  baseline_mae_p75: 35.0
+  min_winners: 10

@@ -32,6 +32,8 @@ class BarStore:
             CREATE TABLE IF NOT EXISTS signals (contract TEXT, tf TEXT, time INTEGER, setup TEXT, side TEXT,
                 ord TEXT, entry REAL, stop REAL, target REAL, target_level TEXT, planned_r REAL, risk_pts REAL,
                 regime TEXT, location TEXT, trig TEXT, PRIMARY KEY (contract, tf, time, setup, side));
+            CREATE TABLE IF NOT EXISTS alerts (contract TEXT, ts INTEGER, kind TEXT, level TEXT, msg TEXT);
+            CREATE TABLE IF NOT EXISTS journal (contract TEXT, id TEXT PRIMARY KEY, json TEXT);
         """)
         self._rows: list[tuple] = []          # (ts, o, h, l, c, v)
         self._days: list[tuple[pd.Timestamp, int]] = []   # (trade day, n bars) in order
@@ -82,6 +84,21 @@ class BarStore:
         with self._lock:
             self.db.executemany("INSERT OR REPLACE INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             self.db.commit()
+
+    def save_alert(self, al) -> None:
+        with self._lock:
+            self.db.execute("INSERT INTO alerts VALUES (?,?,?,?,?)",
+                            (self.contract, int(al.ts.timestamp()), al.kind, al.level, al.msg))
+            self.db.commit()
+
+    def save_journal(self, trade_id: str, payload: str) -> None:
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO journal VALUES (?,?,?)", (self.contract, trade_id, payload))
+            self.db.commit()
+
+    def load_journal(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT json FROM journal WHERE contract=?", (self.contract,))]
 
     # ------------------------------------------------------------ reads
     def __len__(self) -> int:

@@ -176,3 +176,19 @@ def news_html(nw: dict | None) -> str:
         return (f'<div class="nq-banner" style="{style}" title="Next high-impact release; lockout ±5 min">'
                 f'Next high-impact: {esc(nw["next_name"])} {nw["next"]:%a %H:%M} · in {cd}</div>')
     return ""
+
+
+def mae_hist(edge: dict):
+    import plotly.graph_objects as go
+    fig = go.Figure(go.Histogram(x=edge["mae"], nbinsx=15, marker_color="#4fc3f7", name="your winners",
+                                 hovertemplate="MAE %{x} pts: %{y} trades<extra></extra>"))
+    for x, nm, c in ((edge["baseline_median"], "random median", "#ffb74d"),
+                     (edge["baseline_p75"], "random p75", "#ff7043"),
+                     (edge["median"], "your median", "#00e676")):
+        if x is not None:
+            fig.add_vline(x=x, line=dict(color=c, dash="dash"), annotation_text=f"{nm} {x:.1f}",
+                          annotation_font=dict(size=10, color=c))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#0e1117", plot_bgcolor="#0e1117", height=230,
+                      margin=dict(l=10, r=10, t=20, b=30), xaxis_title="MAE of winning trades (pts)",
+                      showlegend=False)
+    return fig
