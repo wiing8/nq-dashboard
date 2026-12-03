@@ -1,0 +1,15 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pandas numpy pyyaml pyarrow plotly requests signalrcore pytest
+      - name: No order-placement code
+        run: |
+          ! grep -rnE "/Order/(place|modify|cancel)|/Position/(partialC|c)loseContract|place_(market|limit|stop|bracket)?_?order" \
+            --include=*.py . --exclude=test_no_orders.py --exclude-dir=research
+      - run: python -m pytest -m "not slow"

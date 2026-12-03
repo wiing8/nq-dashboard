@@ -81,7 +81,8 @@ projectx:
   api_url: https://api.topstepx.com
   market_hub: https://rtc.topstepx.com/hubs/market
   user_hub: https://rtc.topstepx.com/hubs/user
-  live_contracts: true
+  live_contracts: false      # `live` flag on Contract/search + History (SDK default false)
+  account_name: null         # pick an account by name; default = first active account
 
 alerts:
   setup_timeframes: ["5m"]   # setup ARMED/FIRED alerts only from 5m closes

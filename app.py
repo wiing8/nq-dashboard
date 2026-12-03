@@ -115,7 +115,13 @@ for k, v in {"pnl": 0.0, "losses": 0, "edge_pp": 0, "pl_side": "long", "pl_entry
 
 def account_now(state):
     n = state.noise or {}
-    return challenge.account_state(cfg, pnl=float(ss.pnl), losses=int(ss.losses), stop_floor=n.get("stop_floor"),
+    pnl, losses, peak = float(ss.pnl), int(ss.losses), None
+    if mode == "live" and hasattr(runner.feed, "account_snapshot"):
+        a = runner.feed.account_snapshot()
+        pnl, losses = a["pnl"], a["losses"]
+        ss["_peak"] = max(ss.get("_peak", 0.0), pnl)
+        peak = ss["_peak"]
+    return challenge.account_state(cfg, pnl=pnl, peak_pnl=peak, losses=losses, stop_floor=n.get("stop_floor"),
                                    edge=ss.edge_pp / 100)
 
 
@@ -144,7 +150,10 @@ def main_panel():
     acct = account_now(state)
     st.markdown(panels.header_html(state, live), unsafe_allow_html=True)
     if live.error:
-        st.error("Runner error"); st.code(live.error)
+        if "\n" in live.error:
+            st.error("Runner error"); st.code(live.error)
+        else:
+            st.error(live.error)
     if live.now is not None:
         st.markdown(panels.news_html(news_mod.from_cfg(cfg, live.now, runner.news_df)), unsafe_allow_html=True)
     st.markdown(panels.status_card_html(live_card(state, acct)), unsafe_allow_html=True)
@@ -164,8 +173,12 @@ def account_panel():
 
 def account_inputs():
     with st.expander("Account inputs" + (" (manual, replay)" if mode == "replay" else ""), expanded=False):
+        if mode == "live":
+            a = runner.feed.account_snapshot()
+            st.caption(f"Live from user hub: realized ${a['realized']:,.0f} · unrealized ${a['unrealized']:,.0f} · "
+                       f"{len(a['fills'])} fills · {a['losses']} losses")
         c1, c2 = st.columns(2)
-        c1.number_input("Day P&L $", step=50.0, key="pnl", help="Realized + unrealized. Live mode: from user hub.")
+        c1.number_input("Day P&L $ (replay only)" if mode == "live" else "Day P&L $", step=50.0, key="pnl", help="Realized + unrealized. Live mode: from user hub.")
         c2.number_input("Losses today", min_value=0, step=1, key="losses",
                         help=f"Day over after {cfg['account'].get('max_losses_per_day', 2)} losses")
         st.slider("Assumed edge (+pp win rate)", 0, 15, key="edge_pp",
