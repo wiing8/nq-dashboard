@@ -50,31 +50,37 @@ from dashboard.ui import chart as chart_mod  # noqa: E402
 from dashboard.ui import panels  # noqa: E402
 
 ARGS = parse_args(sys.argv[1:])
+LEVEL_MODES = ["key", "+opens/ranges", "+EQH/EQL", "all"]
 st.set_page_config(page_title="NQ Live Dashboard", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(panels.CSS, unsafe_allow_html=True)
 
 
-@st.cache_resource(show_spinner="Loading feed and backfilling history…")
+@st.cache_resource(show_spinner="Starting engine…")
 def get_runner(mode: str, path: str | None, date: str | None, speed: float, start: str | None,
                config: str | None):
-    from dashboard.runner import Runner
-    cfg = load_config(config)
-    if mode == "replay":
-        from dashboard.feeds import ReplayFeed
-        feed = ReplayFeed(resolve(path), date, speed=speed, start=start,
-                          grace_s=float(cfg.get("bars", {}).get("close_grace_s", 2.0)))
-        runner = Runner(cfg, feed, db_path=":memory:")
-    else:
-        from dashboard.feeds.projectx_feed import ProjectXFeed  # phase 3
-        feed = ProjectXFeed(cfg)
-        runner = Runner(cfg, feed)
-    from dashboard.alerts import AlertManager
     from dashboard.journal import ManualTrade
-    acfg = cfg.get("alerts", {})
-    runner.alerts = AlertManager(cfg, desktop=bool(acfg.get("desktop")))
-    runner.alerts.store = runner.store
-    runner.listeners.append(runner.alerts.on_state)
-    runner.manual_trades = [ManualTrade.from_json(j) for j in runner.store.load_journal()]
+    from dashboard.news import load_calendar
+    from dashboard.store import BarStore
+    cfg = load_config(config)
+    spec = {"mode": mode, "path": str(path) if path else None, "date": date, "speed": speed, "start": start}
+    npath = resolve(cfg.get("news", {}).get("path", "data/us_calendar.csv"))
+    news_df = load_calendar(npath) if npath.exists() else None
+    if cfg.get("engine", {}).get("process", True):
+        from dashboard.procrunner import ProcRunner
+        runner = ProcRunner(cfg, spec, news_df=news_df)
+    else:                                     # single process (debugging)
+        from dashboard.alerts import AlertManager
+        from dashboard.procrunner import make_feed
+        from dashboard.runner import Runner
+        runner = Runner(cfg, make_feed(cfg, spec), db_path=":memory:" if mode == "replay" else None,
+                        news_events=news_df)
+        runner.alerts = AlertManager(cfg, desktop=bool(cfg.get("alerts", {}).get("desktop")))
+        runner.alerts.store = runner.store
+        runner.listeners.append(runner.alerts.on_state)
+    # the journal lives on the UI side
+    runner.jstore = BarStore(":memory:" if mode == "replay" else resolve("data/journal.db"),
+                             contract=cfg["instrument"]["symbol"])
+    runner.manual_trades = [ManualTrade.from_json(j) for j in runner.jstore.load_journal()]
     return runner.start()
 
 
@@ -97,6 +103,8 @@ with st.sidebar:
     tf = st.radio("Chart timeframe", ["1m", "5m"], horizontal=True, key="tf",
                   help="1m = closed 1m bars + forming bar. 5m = closed 1m bars resampled to 5m.")
     n_bars = st.slider("Bars on chart", 60, 600, 180 if tf == "1m" else 120, step=20, key="n_bars")
+    st.select_slider("Levels on chart", options=LEVEL_MODES, value="all",
+                     key="lvl_mode", help="key = PDH/PDL, Asia, London. Swept EQH/EQL and swings are always hidden.")
     if mode == "replay":
         new_speed = st.slider("Replay speed (×)", 1, 60, int(runner.feed.speed), key="speed")
         runner.feed.speed = float(new_speed)
@@ -106,6 +114,7 @@ with st.sidebar:
         if c2.button("Restart", width="stretch"):
             runner.stop()
             get_runner.clear()
+            st.session_state.pop("_alert_seq", None)
             st.rerun()
 
 
@@ -168,7 +177,7 @@ def main_panel():
                 chart_mod.make_news_overlay(runner.news_df, news_cfg.get("lockout_before_min", 5),
                                             news_cfg.get("lockout_after_min", 5))]
     fig = chart_mod.build_chart(state, live, tf=ss.get("tf", "1m"), n_bars=ss.get("n_bars", 180),
-                                overlays=overlays)
+                                overlays=overlays, max_priority=LEVEL_MODES.index(ss.get("lvl_mode", "all")))
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="chart")
 
 
@@ -258,6 +267,9 @@ def planner_panel():
     if not (ss.pl_entry and ss.pl_stop and ss.pl_target):
         st.caption("Enter entry / stop / target, or prefill from a signal or level.")
         return
+    if (live.now or state.ts) is None:
+        st.caption("Waiting for the engine…")
+        return
     acct = account_now(state)
     nw = news_mod.from_cfg(cfg, live.now, runner.news_df) if live.now is not None else {}
     ctx = planner.Context(
@@ -286,7 +298,7 @@ def alert_frame():
 
 
 def journal_frame(state, live):
-    bars = runner.store.frame()
+    bars = state.frame_1m if state.frame_1m is not None else pd.DataFrame()
     trades = [journal.manual_to_dict(m) for m in runner.manual_trades]
     if mode == "live" and hasattr(runner.feed, "account_snapshot"):
         trades += journal.group_fills(journal.fills_from_projectx(runner.feed.account_snapshot()["fills"]))
@@ -313,7 +325,8 @@ def bottom_panel():
         if df.empty:
             st.caption("No signals yet today.")
         else:
-            st.dataframe(df, width="stretch", height=260, hide_index=True)
+            st.dataframe(df, width="stretch", height=260, hide_index=True,
+                         column_config=panels.column_config(panels.SIGNAL_HELP))
     with t3:
         jdf = journal_frame(state, live)
         edge = journal.edge_summary(jdf, cfg, state.last_price) if len(jdf) else None
@@ -327,12 +340,7 @@ def bottom_panel():
                 for c in ("entry_ts", "exit_ts"):
                     show[c] = pd.to_datetime(show[c]).dt.strftime("%H:%M")
                 st.dataframe(show.round(2), width="stretch", height=260, hide_index=True,
-                             column_config={
-                                 "mae_pts": st.column_config.NumberColumn("MAE", help="Max adverse excursion, pts, "
-                                                                          "from 1m bars entry→exit (entry/exit bars in full)"),
-                                 "mfe_pts": st.column_config.NumberColumn("MFE", help="Max favourable excursion, pts"),
-                                 "r_realized": st.column_config.NumberColumn("R real", help="pnl pts ÷ planned stop pts"),
-                                 "r_planned": st.column_config.NumberColumn("R plan", help="target pts ÷ stop pts")})
+                             column_config=panels.column_config(panels.JOURNAL_HELP))
                 st.download_button("Export CSV", journal.to_csv(jdf), "journal.csv", "text/csv")
         with c2:
             if edge is not None:
@@ -350,6 +358,9 @@ def bottom_panel():
 def journal_form(state, live):
     with st.expander("Log a replay trade (manual)"):
         now = live.now or state.ts
+        if now is None:
+            st.caption("Waiting for the engine…")
+            return
         c = st.columns(6)
         side = c[0].radio("Side", ["long", "short"], key="j_side", horizontal=True)
         n = c[1].number_input("Contracts", 1, 20, int(cfg["account"].get("contracts", 1)), key="j_n")
@@ -378,7 +389,7 @@ def journal_form(state, live):
                                         float(x) if x_t.strip() else None, int(n), sp or None, tg or None,
                                         setup or None, float(fees))
                 runner.manual_trades.append(m)
-                runner.store.save_journal(m.id, m.to_json())
+                runner.jstore.save_journal(m.id, m.to_json())
                 st.success(f"Logged {side} {n} @ {e:,.2f}")
             except Exception as ex:
                 st.error(f"Could not log trade: {ex}")

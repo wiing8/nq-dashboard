@@ -64,8 +64,14 @@ def forming_5m(state, live) -> dict | None:
     return dict(ts=start, open=o, high=h, low=l, close=c)
 
 
+def level_priority(lv: dict) -> int:
+    """0 = prior day / sessions, 1 = opens / ranges, 2 = equal highs/lows, 3 = swings."""
+    k = lv.get("kind")
+    return 0 if k == "session" else 1 if k in ("open", "range") else 2 if k == "liquidity" else 3
+
+
 def build_chart(state, live=None, tf: str = "1m", n_bars: int = 240, height: int = 620,
-                overlays: list | None = None, show_regime: bool = True) -> go.Figure:
+                overlays: list | None = None, show_regime: bool = True, max_priority: int = 3) -> go.Figure:
     fig = go.Figure()
     if state is None or state.frame_1m is None:
         fig.update_layout(template="plotly_dark", paper_bgcolor=BG, plot_bgcolor=BG, height=height)
@@ -130,28 +136,47 @@ def build_chart(state, live=None, tf: str = "1m", n_bars: int = 240, height: int
             if c and e0 > s0:
                 fig.add_vrect(x0=s0, x1=e0, fillcolor=c, line_width=0, layer="below")
 
-    # levels
+    # levels: priority order, swept minor levels hidden, overlapping labels merged
+    tol = max((hi_y - lo_y + 2 * pad) * 0.022, 0.5)
     for lv in state.levels:
-        if lv.get("kind") == "fvg":
-            born = max(_ts(lv.get("born_at", view.index[0])), x0)
-            color = "rgba(38,166,154,0.16)" if lv["side"] == "low" else "rgba(239,83,80,0.16)"
-            fig.add_shape(type="rect", x0=born, x1=x1, y0=lv["lo"], y1=lv["hi"], fillcolor=color,
-                          line=dict(width=0), layer="below")
-            fig.add_annotation(x=x1, y=lv["hi"], text=f"{lv['name']}", showarrow=False, xanchor="right",
-                               yanchor="bottom", font=dict(size=9, color="#9e9e9e"))
+        if lv.get("kind") != "fvg" or (tf == "5m" and lv.get("tf") == "1m"):
             continue
-        if lv.get("kind") in ("vwap", "band"):
+        born = max(_ts(lv.get("born_at", view.index[0])), x0)
+        color = "rgba(38,166,154,0.16)" if lv["side"] == "low" else "rgba(239,83,80,0.16)"
+        fig.add_shape(type="rect", x0=born, x1=x1, y0=lv["lo"], y1=lv["hi"], fillcolor=color,
+                      line=dict(width=0), layer="below")
+        fig.add_annotation(x=born, y=lv["hi"], text=lv["name"], showarrow=False, xanchor="left",
+                           yanchor="bottom", font=dict(size=9, color="#9e9e9e"))
+    lines = []
+    for lv in state.levels:
+        if lv.get("kind") in ("fvg", "vwap", "band"):
             continue
+        prio = level_priority(lv)
+        if prio > max_priority or (lv.get("swept") and prio >= 2):
+            continue
+        if not (lo_y - pad <= lv["price"] <= hi_y + pad):
+            continue
+        lines.append((prio, lv))
+    labels: list[list] = []                       # [y, text parts, color]
+    for prio, lv in sorted(lines, key=lambda t: t[0]):
         p = lv["price"]
-        if not (lo_y - pad <= p <= hi_y + pad):
-            continue
         color = KEY_LEVEL_COLORS.get(lv.get("key"), LEVEL_COLORS.get(lv.get("side"), "#bdbdbd"))
-        dash = "dash" if lv.get("swept") else "solid"
-        width = 1.4 if lv.get("key") in KEY_LEVEL_COLORS or lv.get("kind") == "liquidity" else 0.8
+        swept = bool(lv.get("swept"))
+        width = 1.4 if prio == 0 else 1.0 if prio <= 2 else 0.7
         lx0 = max(_ts(lv["born_at"]), x0) if lv.get("born_at") is not None else x0
-        fig.add_shape(type="line", x0=lx0, x1=x1, y0=p, y1=p, line=dict(color=color, width=width, dash=dash))
-        fig.add_annotation(x=x1, y=p, text=f"{lv['name']} {p:,.2f}", showarrow=False, xanchor="right",
-                           yanchor="bottom", font=dict(size=10, color=color))
+        fig.add_shape(type="line", x0=lx0, x1=x1, y0=p, y1=p, opacity=0.55 if swept else 1.0,
+                      line=dict(color=color, width=width, dash="dash" if swept else "solid"))
+        text = f"{lv['name']}{' ✓' if swept else ''}"
+        hit = next((l for l in labels if abs(l[0] - p) < tol), None)
+        if hit:
+            hit[1].append(text)
+        else:
+            labels.append([p, [text], color, p])
+    for y, parts, color, p in labels:
+        more = f" +{len(parts) - 2}" if len(parts) > 2 else ""
+        fig.add_annotation(x=x1, y=y, text=f"{' · '.join(parts[:2])}{more} {p:,.2f}", showarrow=False,
+                           xanchor="right", yanchor="bottom", font=dict(size=10, color=color),
+                           hovertext="<br>".join(parts), bgcolor="rgba(14,17,23,0.6)")
 
     for ov in overlays or []:
         ov(fig, state, view, x, tf)

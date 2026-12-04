@@ -192,3 +192,31 @@ def mae_hist(edge: dict):
                       margin=dict(l=10, r=10, t=20, b=30), xaxis_title="MAE of winning trades (pts)",
                       showlegend=False)
     return fig
+
+
+SIGNAL_HELP = {
+    "time": "Bar start time (ET) of the closed bar that fired",
+    "tf": "Timeframe the setup fired on",
+    "entry": "Entry price: close of the signal bar (market) or the broken box edge (limit D)",
+    "stop": "Structural stop + 2 ticks, widened to ≥ 0.5 ATR",
+    "target": "Nearest liquidity level that still pays ≥ 2R",
+    "planned_r": "(target − entry) ÷ (entry − stop)",
+    "risk_pts": "|entry − stop| in points",
+}
+JOURNAL_HELP = {
+    "contracts": "Max contracts held in the trade",
+    "entry": "Average entry price", "exit": "Average exit price",
+    "pnl_pts": "(exit − entry) × side", "pnl_usd": "pnl pts × $/pt × contracts − fees",
+    "mae_pts": "Max adverse excursion, pts, from 1m bars entry→exit (entry/exit bars counted in full)",
+    "mfe_pts": "Max favourable excursion, pts, same bars",
+    "minutes": "Time in trade",
+    "stop": "Planned stop", "target": "Planned target",
+    "r_planned": "target pts ÷ stop pts", "r_realized": "pnl pts ÷ planned stop pts",
+    "window": "30-min ET window of the entry", "rule_breaks": "Lunch, after 15:30, news, stop inside noise, "
+                                                             "setup not allowed in regime, oversize",
+}
+
+
+def column_config(help_map: dict) -> dict:
+    import streamlit as st
+    return {k: st.column_config.Column(k, help=v) for k, v in help_map.items()}

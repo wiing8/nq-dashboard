@@ -15,6 +15,7 @@ bars:
   history_days: 5           # ring buffer / backfill depth, in trading days
 
 engine:
+  process: true             # run feed + engine in a child process (UI never blocks it)
   max_bars_1m: 3000         # analysis window per frame
   scan_tail: 30             # bars passed to scan() per close (only the newest bar's signals are kept)
   # regime thresholds, 1m and 5m (same as pattern_engine defaults to start)

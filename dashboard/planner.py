@@ -12,6 +12,19 @@ from .challenge import pass_odds, size_fit
 from .config import point_value
 
 GREEN, AMBER, RED = "green", "amber", "red"
+RULES = {
+    "Regime allows setup": "ALLOWED_SETUPS[5m regime]: TREND A/B/D, RANGE B/C, TRANSITION B/D, CHOP/NEWS_LOCK none",
+    "Time window": "Red in lunch 11:30–13:30 ET, after 15:30 ET, or inside a ±5 min high-impact news lockout",
+    "Stop outside noise": "stop pts ≥ stop_floor (1.5 × mean 1m range of the last 20 closed bars)",
+    "Stop beyond structure": "The level/zone nearest the stop between entry and stop must be ≥ 2 ticks inside the stop; "
+                             "amber if it is an unswept level within the p75 sweep overshoot",
+    "R": "target pts ÷ stop pts; need ≥ 2.0 (≥ 3.3 in one-shot mode)",
+    "Room to target": "Red if an unswept opposing level (or FVG) sits between entry and target; the first one is named",
+    "Account survives": "(stop pts + cost) × $/pt × contracts ≤ room to liquidation",
+    "Size fits": "floor(per_trade_stop_usd ÷ ((stop pts + cost) × $/pt)); amber if below the configured size",
+    "Pass odds": "No-edge DP (+ assumed edge): P(day target before liquidation) now, after a win, after a loss",
+    "Chase check": "Limit-on-retest only: red if price is already > 0.5R past the entry",
+}
 TICK = 0.25
 
 
@@ -79,7 +92,8 @@ def evaluate(plan: Plan, ctx: Context, cfg: dict) -> dict:
     checks = []
 
     def add(name, level, msg, tip=""):
-        checks.append({"check": name, "level": level, "msg": msg, "tip": tip})
+        checks.append({"check": name, "level": level, "msg": msg,
+                       "tip": (tip + " · " if tip else "") + RULES.get(name, "")})
 
     # 1 regime
     allowed = rg.ALLOWED_SETUPS.get(ctx.regime, set()) if ctx.regime else set()
